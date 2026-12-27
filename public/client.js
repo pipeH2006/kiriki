@@ -31,7 +31,7 @@ function cardView2text(cv) {
 }
 
 function colorClass(color) {
-  return color === 'red' ? 'red' : '';
+  return color === 'red' ? 'red' : 'black';
 }
 
 // ---------------------------------------------------------------------------
@@ -94,6 +94,20 @@ function joinRoom() {
 }
 
 $('btn-start').addEventListener('click', () => socket.emit('startGame'));
+
+$('btn-bot').addEventListener('click', () => {
+  const name = ($('name-input').value || '').trim() || 'Jugador';
+  myName = name;
+  $('home-error').textContent = '';
+  socket.emit('createBotGame', name, (res) => {
+    if (res && res.ok) {
+      roomCode = res.roomCode;
+      myId = res.playerId;
+    } else {
+      $('home-error').textContent = (res && res.error) || 'No se pudo iniciar.';
+    }
+  });
+});
 
 function renderLobby() {
   show('screen-lobby');
@@ -245,6 +259,7 @@ function isMyCardTargetable(i) {
   }
   if (m === 'block') return isBlockableSlot(i);
   if (m === 'redkOut') return cv.rank === 'K' && cv.color === 'red' && !cv.hidden;
+  if (m === 'draw') return !cv.hidden;
   return false;
 }
 
@@ -279,7 +294,7 @@ function onMyCardClick(i) {
       if (!cv.hidden && cv.rank === 'K' && cv.color === 'red') {
         sendAction({ type: 'redk', slot: i });
       } else {
-        toast('No es tu turno. Usa BLOQUEAR si tienes una carta del mismo valor.');
+        toast('No es tu turno. Usa BLOQUEAR si tienes una carta del mismo valor o palo.');
       }
       return;
     }
@@ -293,8 +308,8 @@ function onMyCardClick(i) {
       return;
     }
     if (cv.rank === 'J') { setMode('j'); return; }
-    if (cv.rank === 'Q') { setMode('q'); return; }
-    if (cv.rank === 'K' && cv.color === 'black') { setMode('kb'); return; }
+    if (state.legal.q.includes(i)) { setMode('q'); return; }
+    if (state.legal.kb.includes(i)) { setMode('kb'); return; }
     if (state.legal.discard.includes(i)) {
       sendAction({ type: 'discard', slot: i });
       return;
@@ -337,6 +352,10 @@ function onMyCardClick(i) {
     if (cv.rank === 'K' && cv.color === 'red' && !cv.hidden) sendAction({ type: 'redk', slot: i });
     return;
   }
+  if (m === 'draw') {
+    if (!cv.hidden) sendAction({ type: 'draw', replaceSlot: i });
+    return;
+  }
 }
 
 function onOpponentClick(playerId, slot) {
@@ -361,8 +380,14 @@ function hintText() {
   if (!m) {
     if (state.state === 'over') return 'La partida terminó.';
     const me = myPlayer();
-    if (me && me.isTurn) return 'Tu turno: revela, lanza una carta que coincida o juega una especial.';
-    return 'Puedes bloquear si tienes una carta del mismo valor que el centro.';
+    if (me && me.isTurn) {
+      const { draw, pass, reveal } = state.legal;
+      const canReveal = reveal.length > 0;
+      if (!pass) return 'Tu turno: lanza una carta del mismo valor o palo, o juega una especial.' + (canReveal ? ' También puedes revelar.' : '');
+      const options = [draw && 'roba', 'pasa', canReveal && 'revela una carta'].filter(Boolean);
+      return 'No tienes carta para jugar: ' + new Intl.ListFormat('es', { type: 'disjunction' }).format(options) + '.';
+    }
+    return 'Puedes bloquear si tienes una carta del mismo valor o palo que el centro.';
   }
   switch (m) {
     case 'reveal': return 'Elige una carta boca abajo para revelarla.';
@@ -372,8 +397,9 @@ function hintText() {
       return selection.qSlot === null ? 'Elige tu Q.' : selection.mySlot === null ? 'Elige una carta tuya para intercambiar.' : 'Elige la carta del contrincante (cambio a ciegas).';
     case 'kb':
       return selection.kbSlot === null ? 'Elige tu K negra.' : selection.mySlot === null ? 'Elige una carta tuya para intercambiar.' : 'Elige la carta del contrincante (la verás antes de cambiar).';
-    case 'block': return 'Elige tu carta del mismo valor para BLOQUEAR y robar el turno.';
+    case 'block': return 'Elige tu carta del mismo valor o palo para BLOQUEAR y robar el turno.';
     case 'redkOut': return 'Elige tu K roja para lanzarla.';
+    case 'draw': return 'Elige una carta visible para reemplazarla por la robada.';
   }
   return '';
 }
@@ -406,8 +432,8 @@ function renderActions(myTurn, legal, me) {
     if (legal.j.length) addBtn('J · Ver carta rival', () => setMode('j'));
     if (legal.q.length) addBtn('Q · Cambiar sin mirar', () => setMode('q'));
     if (legal.kb.length) addBtn('K· Cambiar viendo', () => setMode('kb'));
-    if (legal.draw) addBtn('🂠 Robar', () => sendAction({ type: 'draw' }));
-    addBtn('Pasar', () => sendAction({ type: 'pass' }), 'ghost');
+    if (legal.draw) addBtn('🂠 Robar', () => doDraw());
+    if (legal.pass) addBtn('Pasar', () => sendAction({ type: 'pass' }), 'ghost');
   } else {
     if (legal.block.length) addBtn('⚡ BLOQUEAR (robar turno)', () => setMode('block'), 'danger');
     if (legal.redKOut.length) addBtn('K roja · Lanzar', () => setMode('redkOut'));
@@ -417,6 +443,14 @@ function renderActions(myTurn, legal, me) {
 function setMode(mode) {
   selection = { mode, jSlot: null, qSlot: null, kbSlot: null, mySlot: null };
   renderGame();
+}
+
+function doDraw() {
+  const me = myPlayer();
+  if (!me) return;
+  const hasEmpty = me.slots.some((s) => s === null);
+  if (hasEmpty) sendAction({ type: 'draw' });
+  else setMode('draw');
 }
 
 function sendAction(act) {

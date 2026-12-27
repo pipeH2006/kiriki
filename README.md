@@ -15,6 +15,17 @@ npm start
 Abre `http://localhost:3000` en el navegador. Para probar con amigos en local, abre la
 misma URL desde varios navegadores (o usa una herramienta como ngrok para compartirlo).
 
+¿Sin amigos a mano? Pulsa **Jugar contra la máquina** en la pantalla de inicio.
+
+### Pruebas
+
+```bash
+npm test
+```
+
+Comprueba las reglas y juega una partida completa contra el bot. Levanta su propio
+servidor, así que no hace falta tener el juego abierto.
+
 ## Cómo desplegarlo gratis (para jugar online con amigos)
 
 La opción más sencilla es **Render** (gratis):
@@ -49,9 +60,10 @@ Ser el primero en quedarse **sin cartas** (estilo UNO).
 ### Turno — 1 acción por turno
 En tu turno puedes:
 1. **Revelar** una de tus cartas boca abajo.
-2. **Lanzar** al centro una carta numérica (A–10) que tenga el **mismo valor**
+2. **Lanzar** al centro una carta numérica (A–10) que tenga el **mismo valor o palo**
    que la carta central.
-3. Jugar una **carta especial** (J, Q o K).
+3. Jugar una **carta especial** (J, Q o K), que pasa a ser la carta central.
+4. **Robar** del mazo o **pasar**, solo si no tienes ninguna carta visible para jugar.
 
 ### Cartas especiales
 | Carta | Efecto |
@@ -62,7 +74,7 @@ En tu turno puedes:
 | **K roja** (♥ corazones / ♦ diamantes) | **Vale 0**: la puedes **lanzar en cualquier momento** (incluso fuera de tu turno). |
 
 ### Regla de coincidencia / Bloqueo
-Si en el centro hay una carta y tú tienes una del **mismo valor**:
+Si en el centro hay una carta y tú tienes una numérica del **mismo valor o palo**:
 - **Fuera de tu turno** → la lanzas de inmediato = **bloqueo**, y **robas el turno**
   al jugador actual.
 - **En tu turno** → no pierdes el turno y puedes realizar **otra jugada**.
@@ -73,7 +85,9 @@ Si en el centro hay una carta y tú tienes una del **mismo valor**:
 
 ```
 kiriki/
-├── server.js          # Servidor Node.js + Socket.IO (lógica y estado del juego)
+├── server.js          # Servidor Node.js + Socket.IO (lógica, estado del juego y bot)
+├── rules.test.js      # Pruebas de las reglas
+├── test-bot.js        # Prueba de una partida completa contra el bot
 ├── package.json
 ├── public/
 │   ├── index.html     # Interfaz
@@ -87,14 +101,13 @@ kiriki/
 Algunos detalles no quedaron 100 % especificados y se resolvieron así; si quieres
 cambiar algo, dímelo:
 
-- **Cartas especiales**: al jugar una J/Q/K negra se descartan (salen de tu mano) y
-  activan su efecto; no cambian la carta del centro. La K roja también se descarta
-  sin cambiar el centro.
-- **Coincidencia**: solo las cartas numéricas (A–10) se lanzan por coincidencia de valor.
+- **Cartas especiales**: al jugar una J, Q o K sale de tu mano, activa su efecto y pasa a ser
+  la carta del centro. No necesitan coincidir con la carta anterior.
+- **Coincidencia**: solo las cartas numéricas (A–10) se lanzan por coincidencia, de valor o de palo.
 - **Revelar**: al repartir ves 2 cartas al azar; puedes revelar el resto con la acción
   "Revelar" (cuesta un turno).
-- **Robar**: si tienes una casilla vacía puedes robar del mazo (boca arriba). Es una
-  salida para no quedarse bloqueado.
+- **Robar**: la carta robada queda boca arriba en una casilla vacía; si no tienes
+  ninguna, reemplaza una de tus cartas visibles.
 - **Desconexión**: si un jugador se desconecta a mitad de partida, su turno se salta.
 
 El límite actual de jugadores por sala es 6.

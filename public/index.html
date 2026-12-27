@@ -22,6 +22,7 @@
             <button id="btn-join">Unirse</button>
           </div>
         </div>
+        <button id="btn-bot" class="primary">🤖 Jugar contra la máquina</button>
         <button id="btn-rules" class="ghost">Ver reglas</button>
         <p id="home-error" class="error"></p>
       </div>
@@ -90,8 +91,9 @@
           <h3>Turno (1 acción por turno)</h3>
           <ul>
             <li><strong>Revelar</strong> una carta propia boca abajo.</li>
-            <li><strong>Lanzar</strong> una carta numérica (A–10) que tenga el <strong>mismo valor</strong> que la del centro.</li>
-            <li>Jugar una carta especial (J, Q o K).</li>
+            <li><strong>Lanzar</strong> una carta numérica (A–10) que tenga el <strong>mismo valor o palo</strong> que la del centro.</li>
+            <li>Jugar una carta especial (J, Q o K), que pasa a ser la carta del centro.</li>
+            <li>Si no tienes ninguna carta visible para jugar: <strong>robar</strong> del mazo o <strong>pasar</strong>.</li>
           </ul>
 
           <h3>Cartas especiales</h3>
@@ -103,7 +105,7 @@
           </ul>
 
           <h3>Regla de coincidencia / Bloqueo</h3>
-          <p>Si en el centro hay una carta y tú tienes una del <strong>mismo valor</strong>:</p>
+          <p>Si en el centro hay una carta y tú tienes una numérica del <strong>mismo valor o palo</strong>:</p>
           <ul>
             <li><strong>Fuera de tu turno:</strong> la lanzas de inmediato = <strong>bloqueo</strong> y <strong>robas el turno</strong> al jugador actual.</li>
             <li><strong>En tu turno:</strong> no pierdes el turno y puedes realizar <strong>otra jugada</strong>.</li>
