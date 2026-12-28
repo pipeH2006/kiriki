@@ -4,27 +4,42 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kiriki — juego de cartas</title>
+  <meta name="theme-color" content="#06211a" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%2312684b'/%3E%3Cpath transform='translate(3.6 3.4) scale(.7)' fill='%23f0c24b' d='M12 2C9 6 3 9.5 3 14a4.5 4.5 0 0 0 7.6 3.3C10.4 19.5 9.6 21 8 22h8c-1.6-1-2.4-2.5-2.6-4.7A4.5 4.5 0 0 0 21 14c0-4.5-6-8-9-12z'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="connection-lost" class="hidden" role="status"></div>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="spade" viewBox="0 0 24 24"><path d="M12 2C9 6 3 9.5 3 14a4.5 4.5 0 0 0 7.6 3.3C10.4 19.5 9.6 21 8 22h8c-1.6-1-2.4-2.5-2.6-4.7A4.5 4.5 0 0 0 21 14c0-4.5-6-8-9-12z"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C7 16.5 2.5 12.8 2.5 8.2A5.2 5.2 0 0 1 12 5.3a5.2 5.2 0 0 1 9.5 2.9c0 4.6-4.5 8.3-9.5 12.8z"/></symbol>
+    <symbol id="diamond" viewBox="0 0 24 24"><path d="M12 1.5 19.5 12 12 22.5 4.5 12z"/></symbol>
+    <symbol id="club" viewBox="0 0 24 24"><path d="M12 2a4.6 4.6 0 0 0-3.9 7.1A4.7 4.7 0 1 0 10.7 17c-.2 2.2-1 4-2.7 5h8c-1.7-1-2.5-2.8-2.7-5a4.7 4.7 0 1 0 2.6-7.9A4.6 4.6 0 0 0 12 2z"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+    <symbol id="trade" viewBox="0 0 24 24"><path d="M4 8h15l-4-4M20 16H5l4 4"/></symbol>
+    <symbol id="crown" viewBox="0 0 24 24"><path d="M4 19h16l1.5-11-5.3 4L12 5l-4.2 7-5.3-4z"/></symbol>
+    <symbol id="bolt" viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.5z"/></symbol>
+    <symbol id="horn" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L16 19V5L7.5 9.5zM19 9a4 4 0 0 1 0 6"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+  </svg>
   <div id="app">
 
     <!-- ===== Pantalla de inicio ===== -->
     <section id="screen-home" class="screen">
       <div class="panel">
-        <h1>🃏 KIRIKI</h1>
-        <p class="tagline">Juego de cartas multijugador con baraja de póker</p>
-        <input id="name-input" type="text" maxlength="16" placeholder="Tu nombre" />
-        <div class="row">
-          <button id="btn-create" class="primary">Crear sala</button>
+        <div id="home-fan" class="fan" aria-hidden="true"></div>
+        <h1>Kiriki</h1>
+        <p class="tagline">Baja tus puntos, di kiriki y gana con la suma más baja.</p>
+        <div class="home-form">
+          <input id="name-input" type="text" maxlength="16" placeholder="Tu nombre" aria-label="Tu nombre" autocomplete="nickname" />
+          <button id="btn-create">Crear sala</button>
           <div class="join-row">
-            <input id="code-input" type="text" maxlength="4" placeholder="Código" />
-            <button id="btn-join">Unirse</button>
+            <input id="code-input" type="text" maxlength="4" placeholder="Código de sala" aria-label="Código de sala" autocomplete="off" />
+            <button id="btn-join" class="ghost">Unirse</button>
           </div>
+          <button id="btn-bot" class="ghost">Jugar contra la máquina</button>
+          <button id="btn-rules" class="ghost">Ver reglas</button>
         </div>
-        <button id="btn-bot" class="primary">🤖 Jugar contra la máquina</button>
-        <button id="btn-rules" class="ghost">Ver reglas</button>
         <p id="home-error" class="error"></p>
       </div>
     </section>
@@ -36,7 +51,7 @@
         <p>Código de sala: <span id="lobby-code" class="code"></span></p>
         <p class="hint">Comparte este código con tus amigos para que se unan.</p>
         <ul id="lobby-players" class="players"></ul>
-        <button id="btn-start" class="primary hidden">Iniciar partida</button>
+        <button id="btn-start" class="hidden">Iniciar partida</button>
         <button id="btn-leave-lobby" class="ghost">Salir de la sala</button>
         <p id="lobby-error" class="error"></p>
       </div>
@@ -48,7 +63,6 @@
         <div class="hdr-left">
           <span class="code" id="game-code"></span>
         </div>
-        <div id="turn-banner"></div>
         <div class="hdr-right">
           <button id="btn-rules2" class="ghost small">Reglas</button>
           <button id="btn-leave" class="ghost small">Salir</button>
@@ -56,30 +70,32 @@
       </header>
 
       <div id="table">
+        <div id="turn-banner" role="status"></div>
         <div id="opponents"></div>
 
         <div id="center-area">
-          <div id="center-card" class="card big"></div>
-          <div class="center-info">
-            <div id="center-label">Centro</div>
-          </div>
+          <div class="center-slot"><div id="center-card"></div></div>
+          <p id="move-note" role="status"></p>
         </div>
 
         <div id="my-area">
-          <div id="my-name"></div>
+          <div id="my-name" class="name-tag"></div>
           <div id="my-cards" class="grid2x2"></div>
-          <div id="hint" class="hint"></div>
-          <div id="actions"></div>
+          <div id="controls">
+            <div id="hint" class="hint"></div>
+            <div id="actions"></div>
+          </div>
         </div>
       </div>
 
-      <div id="toast" class="toast hidden"></div>
     </section>
+
+    <div id="toast" class="toast hidden" role="status"></div>
 
     <!-- ===== Modal de reglas ===== -->
     <div id="rules-modal" class="modal hidden">
       <div class="modal-box">
-        <button class="modal-close" id="btn-close-rules">✕</button>
+        <button class="modal-close ghost" id="btn-close-rules" aria-label="Cerrar reglas"><svg class="icon"><use href="#cross"/></svg></button>
         <h2>Reglas de Kiriki</h2>
         <div class="rules-scroll">
           <h3>Objetivo</h3>
@@ -127,6 +143,8 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script src="cards.js"></script>
+  <script src="motion.js"></script>
   <script src="client.js"></script>
 </body>
 </html>

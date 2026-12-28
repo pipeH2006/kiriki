@@ -4,7 +4,8 @@ const socket = io();
 let state = null;
 let myId = null;
 let roomCode = null;
-let selection = { mode: null, jSlot: null, qSlot: null, kbSlot: null, mySlot: null };
+const emptySelection = (mode = null) => ({ mode, jSlot: null, qSlot: null, kbSlot: null, mySlot: null });
+let selection = emptySelection();
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -24,25 +25,17 @@ function toast(msg) {
   t._timer = setTimeout(() => t.classList.add('hidden'), 3000);
 }
 
-function cardView2text(cv) {
-  if (!cv) return '';
-  if (cv.hidden) return '🂠';
-  return cv.rank + cv.suit;
-}
-
-function colorClass(color) {
-  return color === 'red' ? 'red' : 'black';
-}
-
 // ---------------------------------------------------------------------------
 // Flujo de pantallas
 // ---------------------------------------------------------------------------
 socket.on('state', (st) => {
+  const previous = state;
   state = st;
   myId = st.youId;
   roomCode = st.roomCode;
+  if (st.state !== 'playing' || st.paused) selection = emptySelection();
   if (st.state === 'lobby') renderLobby();
-  else renderGame();
+  else playMove(previous, state, renderGame);
 });
 
 socket.on('error', (msg) => {
@@ -121,8 +114,9 @@ function renderLobby() {
   list.innerHTML = '';
   for (const p of state.players) {
     const li = document.createElement('li');
-    const tag = p.id === state.hostId ? ' 👑' : '';
-    li.innerHTML = '<span>' + escapeHtml(p.name) + tag + '</span><span class="tag">' + (p.isYou ? 'Tú' : p.connected ? 'Listo' : 'Desconectado') + '</span>';
+    const name = textEl('span', 'player-name', p.name);
+    if (p.id === state.hostId) name.append(icon('crown'));
+    li.append(name, textEl('span', 'tag', p.isYou ? 'Tú' : p.connected ? 'Listo' : 'Desconectado'));
     list.appendChild(li);
   }
   const startBtn = $('btn-start');
@@ -134,10 +128,6 @@ function renderLobby() {
   }
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 // ---------------------------------------------------------------------------
 // Juego: render
 // ---------------------------------------------------------------------------
@@ -145,113 +135,107 @@ function myPlayer() { return state.players.find((p) => p.isYou); }
 function nameOf(playerId) { return state.players.find((p) => p.id === playerId).name; }
 function opponents() { return state.players.filter((p) => !p.isYou); }
 
-function playerLabel(p) {
-  const kiriki = p.id === state.kirikiId ? ' 📣' : '';
-  if (state.state === 'over') return p.name + kiriki + ' · ' + p.score + ' pts';
-  return p.name + ' (' + p.cardCount + ')' + kiriki + (p.connected ? '' : ' · desconectado');
+function fillNameTag(tag, p) {
+  tag.replaceChildren(textEl('span', 'name', p.name));
+  if (p.id === state.kirikiId) tag.append(textEl('span', 'called', 'Kiriki'));
+  if (state.state === 'over') tag.append(textEl('span', 'score', p.score + ' pts'));
+  else if (!p.connected) tag.append(textEl('span', 'note', 'Desconectado'));
 }
 
 function resultText() {
   const names = new Intl.ListFormat('es').format(state.winnerIds.map(nameOf));
-  return state.winnerIds.length > 1 ? '🤝 Empate: ' + names : '🏆 ¡' + names + ' ganó!';
+  return state.winnerIds.length > 1 ? 'Empate: ' + names : '¡' + names + ' ganó!';
 }
 
-function buildCardEl(cv, opts) {
-  opts = opts || {};
-  const el = document.createElement('div');
-  el.className = 'card';
-  if (!cv) { el.classList.add('empty'); return el; }
-  if (cv.hidden) {
-    el.classList.add('back');
-    el.textContent = '';
-    return el;
+function moveText() {
+  const move = state.lastMove;
+  if (!move || !move.playerId || move.playerId === myId) return '';
+  const who = nameOf(move.playerId);
+  const rival = move.targetId === myId ? 'contigo' : move.targetId && 'con ' + nameOf(move.targetId);
+  const owner = move.targetId === myId ? 'tuya' : move.targetId && 'de ' + nameOf(move.targetId);
+  return {
+    reveal: who + ' miró una de sus cartas.',
+    discard: who + ' lanzó una carta que coincide.',
+    block: who + ' bloqueó y robó el turno.',
+    redk: who + ' lanzó una K roja.',
+    j: who + ' espió una carta ' + owner + '.',
+    q: who + ' cambió una carta a ciegas ' + rival + '.',
+    kb: who + ' cambió una carta ' + rival + ' y la vio.',
+    swap: who + ' tomó la carta del centro.',
+    kiriki: who + ' dijo kiriki.',
+  }[move.type];
+}
+
+function playableSlots() {
+  const { discard, j, q, kb, block } = state.legal;
+  if (state.state !== 'playing' || state.paused) return [];
+  return myPlayer().isTurn ? [...discard, ...j, ...q, ...kb] : block;
+}
+
+function buildSlot(player, slot) {
+  const view = player.slots[slot];
+  const targetable = player.isYou ? isMyCardTargetable(slot) : isOpponentTargetable(player.id, slot);
+  const chosen = [selection.jSlot, selection.qSlot, selection.kbSlot, selection.mySlot].includes(slot);
+  const el = buildCardEl(view, 'button');
+  el.dataset.key = slotKey(player.id, slot);
+  el.tabIndex = view && (player.isYou || targetable) ? 0 : -1;
+  if (view) {
+    el.classList.toggle('selectable', targetable);
+    el.classList.toggle('chosen', player.isYou && chosen);
+    el.classList.toggle('playable', player.isYou && !selection.mode && playableSlots().includes(slot));
+    el.classList.toggle('spied', !player.isYou && !view.hidden && state.state === 'playing');
   }
-  el.classList.add(colorClass(cv.color));
-  el.innerHTML = '<span class="rank">' + cv.rank + '</span><span class="suit">' + cv.suit + '</span>';
-  if (opts.known) el.classList.add('known');
-  if (opts.selectable) el.classList.add('selectable');
+  el.addEventListener('click', () => (player.isYou ? onMyCardClick(slot) : onOpponentClick(player.id, slot)));
   return el;
+}
+
+function buildOpponent(op) {
+  const box = document.createElement('div');
+  box.className = 'opponent';
+  box.classList.toggle('active', op.isTurn);
+  box.classList.toggle('absent', !op.connected);
+  box.classList.toggle('winner', state.winnerIds.includes(op.id));
+  const tag = textEl('div', 'name-tag', '');
+  fillNameTag(tag, op);
+  const cards = document.createElement('div');
+  cards.className = 'op-cards';
+  cards.append(...op.slots.map((_, slot) => buildSlot(op, slot)));
+  box.append(tag, cards);
+  return box;
+}
+
+function renderBanner(myTurn) {
+  const banner = $('turn-banner');
+  const isOver = state.state === 'over';
+  banner.className = isOver ? 'result' : myTurn && !state.paused ? 'mine' : '';
+  if (isOver) banner.textContent = resultText();
+  else if (state.paused) banner.textContent = 'En pausa';
+  else banner.textContent = myTurn ? 'Es tu turno' : 'Turno de ' + nameOf(state.turnPlayerId);
 }
 
 function renderGame() {
   show('screen-game');
-  $('game-code').textContent = 'Sala ' + roomCode;
-
+  const focusKey = document.activeElement?.dataset.key;
   const me = myPlayer();
-  if (!me) { show('screen-home'); return; }
-  const legal = state.legal;
-  const myTurn = me && me.isTurn;
+  $('game-code').textContent = 'Sala ' + roomCode;
+  $('screen-game').classList.toggle('choosing', Boolean(selection.mode));
+  renderBanner(me.isTurn);
 
-  // Turno / ganador
-  const banner = $('turn-banner');
-  if (state.state === 'over') {
-    banner.textContent = resultText();
-  } else if (state.paused) {
-    banner.textContent = '⏸ En pausa';
-  } else if (myTurn) {
-    banner.textContent = '🎯 Es tu turno';
-  } else {
-    const tp = state.players.find((p) => p.id === state.turnPlayerId);
-    banner.textContent = 'Turno de ' + (tp ? tp.name : '…');
-  }
+  $('opponents').replaceChildren(...opponents().map(buildOpponent));
 
-  // Oponentes
-  const oppBox = $('opponents');
-  oppBox.innerHTML = '';
-  for (const op of opponents()) {
-    const box = document.createElement('div');
-    box.className = 'opponent' + (op.isTurn ? ' active' : '') + (op.connected ? '' : ' absent');
-    const name = document.createElement('div');
-    name.className = 'op-name';
-    name.textContent = playerLabel(op);
-    box.appendChild(name);
-    const cards = document.createElement('div');
-    cards.className = 'op-cards';
-    for (let i = 0; i < 4; i++) {
-      const cv = op.slots[i];
-      const el = buildCardEl(cv, {
-        known: cv && !cv.hidden,
-        selectable: isOpponentTargetable(op.id, i),
-      });
-      el.dataset.player = op.id;
-      el.dataset.slot = i;
-      el.addEventListener('click', () => onOpponentClick(op.id, i));
-      cards.appendChild(el);
-    }
-    box.appendChild(cards);
-    oppBox.appendChild(box);
-  }
+  const center = buildCardEl(state.center, 'div');
+  center.id = 'center-card';
+  center.dataset.key = CENTER_KEY;
+  $('center-card').replaceWith(center);
+  $('move-note').textContent = moveText();
 
-  // Centro
-  const centerEl = $('center-card');
-  centerEl.innerHTML = '';
-  centerEl.className = 'card big';
-  if (state.center) {
-    centerEl.classList.add(colorClass(state.center.color));
-    centerEl.innerHTML = '<span class="rank">' + state.center.rank + '</span><span class="suit">' + state.center.suit + '</span>';
-  } else {
-    centerEl.classList.add('empty');
-  }
+  fillNameTag($('my-name'), me);
+  $('my-area').classList.toggle('winner', state.winnerIds.includes(me.id));
+  $('my-cards').replaceChildren(...me.slots.map((_, slot) => buildSlot(me, slot)));
 
-  // Mis cartas (matriz 2x2)
-  $('my-name').textContent = playerLabel(me);
-  const grid = $('my-cards');
-  grid.innerHTML = '';
-  const order = [0, 1, 2, 3];
-  for (const i of order) {
-    const cv = me.slots[i];
-    const el = buildCardEl(cv, {
-      known: cv && !cv.hidden,
-      selectable: isMyCardTargetable(i),
-    });
-    el.dataset.slot = i;
-    el.addEventListener('click', () => onMyCardClick(i));
-    grid.appendChild(el);
-  }
-
-  // Pista + acciones
   $('hint').textContent = hintText();
-  renderActions(myTurn, legal, me);
+  renderActions(me.isTurn, state.legal);
+  if (focusKey) document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -402,8 +386,7 @@ function hintText() {
     const me = myPlayer();
     const lastRound = state.kirikiId ? 'Última ronda: ' + nameOf(state.kirikiId) + ' dijo kiriki. ' : '';
     if (me && me.isTurn) {
-      return lastRound + 'Tu turno: lanza una carta del mismo valor o palo, juega una especial o toma la del centro.'
-        + (state.legal.reveal.length ? ' También puedes revelar.' : '');
+      return lastRound + 'Lanza una carta del mismo valor o palo, juega una especial o toma la del centro.';
     }
     if (lastRound) return lastRound + 'Ya no se puede bloquear.';
     return 'Puedes bloquear si tienes una carta del mismo valor o palo que el centro.';
@@ -423,45 +406,44 @@ function hintText() {
   return '';
 }
 
-function renderActions(myTurn, legal, me) {
+function renderActions(myTurn, legal) {
   const box = $('actions');
   box.innerHTML = '';
 
-  const addBtn = (label, fn, cls) => {
-    const b = document.createElement('button');
-    b.textContent = label;
-    if (cls) b.className = cls;
+  const addBtn = (label, fn, { iconName, cls = '' } = {}) => {
+    const b = textEl('button', cls, label);
+    if (iconName) b.prepend(icon(iconName));
+    b.dataset.key = label;
     b.addEventListener('click', fn);
     box.appendChild(b);
-    return b;
   };
 
-  if (selection.mode) {
-    addBtn('Cancelar', () => { selection = { mode: null, jSlot: null, qSlot: null, kbSlot: null, mySlot: null }; renderGame(); }, 'ghost');
-    return;
-  }
-
   if (state.state === 'over') {
-    addBtn('Volver a jugar', leaveRoom, 'ghost');
+    addBtn('Volver a jugar', leaveRoom);
     return;
   }
   if (state.paused) return;
 
+  if (selection.mode) {
+    addBtn('Cancelar', () => setMode(null), { cls: 'ghost' });
+    return;
+  }
+
   if (myTurn) {
-    if (legal.reveal.length) addBtn('🔍 Revelar carta', () => setMode('reveal'));
-    if (legal.j.length) addBtn('J · Ver carta rival', () => setMode('j'));
-    if (legal.q.length) addBtn('Q · Cambiar sin mirar', () => setMode('q'));
-    if (legal.kb.length) addBtn('K· Cambiar viendo', () => setMode('kb'));
-    if (legal.swap.length) addBtn('🔄 Tomar la del centro', () => setMode('swap'));
-    if (legal.kiriki) addBtn('📣 ¡Kiriki!', sayKiriki, 'danger');
+    if (legal.swap.length) addBtn('Tomar la del centro', () => setMode('swap'), { iconName: 'trade' });
+    if (legal.reveal.length) addBtn('Revelar carta', () => setMode('reveal'), { iconName: 'eye' });
+    if (legal.j.length) addBtn('J: ver carta rival', () => setMode('j'), { cls: 'ghost' });
+    if (legal.q.length) addBtn('Q: cambiar sin mirar', () => setMode('q'), { cls: 'ghost' });
+    if (legal.kb.length) addBtn('K: cambiar viendo', () => setMode('kb'), { cls: 'ghost' });
+    if (legal.kiriki) addBtn('¡Kiriki!', sayKiriki, { iconName: 'horn', cls: 'danger' });
   } else {
-    if (legal.block.length) addBtn('⚡ BLOQUEAR (robar turno)', () => setMode('block'), 'danger');
-    if (legal.redKOut.length) addBtn('K roja · Lanzar', () => setMode('redkOut'));
+    if (legal.block.length) addBtn('Bloquear y robar el turno', () => setMode('block'), { iconName: 'bolt', cls: 'danger' });
+    if (legal.redKOut.length) addBtn('Lanzar K roja', () => setMode('redkOut'), { cls: 'ghost' });
   }
 }
 
 function setMode(mode) {
-  selection = { mode, jSlot: null, qSlot: null, kbSlot: null, mySlot: null };
+  selection = emptySelection(mode);
   renderGame();
 }
 
@@ -470,7 +452,7 @@ function sayKiriki() {
 }
 
 function sendAction(act) {
-  selection = { mode: null, jSlot: null, qSlot: null, kbSlot: null, mySlot: null };
+  selection = emptySelection();
   socket.emit('action', act);
 }
 
@@ -483,4 +465,14 @@ $('btn-close-rules').addEventListener('click', () => $('rules-modal').classList.
 $('rules-modal').addEventListener('click', (e) => { if (e.target === $('rules-modal')) $('rules-modal').classList.add('hidden'); });
 
 // Pantalla inicial
+$('home-fan').append(...[
+  { rank: 'A', suit: '♠', color: 'black' },
+  { rank: 'J', suit: '♦', color: 'red' },
+  { rank: 'K', suit: '♥', color: 'red' },
+  { hidden: true },
+].map((view, i) => {
+  const el = buildCardEl(view, 'div');
+  el.style.setProperty('--i', i);
+  return el;
+}));
 show('screen-home');

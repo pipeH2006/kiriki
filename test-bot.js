@@ -72,6 +72,7 @@ test('una partida completa contra el bot, en una sola sala por jugador', async (
   const lowest = Math.min(...final.players.map((p) => p.score));
   const best = final.players.filter((p) => p.score === lowest).map((p) => p.id);
   assert.equal(final.finishedBy, 'points');
+  assert.ok(final.lastMove.seq > 1);
   assert.deepEqual(final.winnerIds, best);
   assert.deepEqual(botErrors.mock.calls.map((call) => call.arguments[0]), []);
 });

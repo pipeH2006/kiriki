@@ -80,6 +80,7 @@ function newRoom(host) {
     finalTurns: new Set(),
     finishedBy: null,
     winnerIds: [],
+    lastMove: null,
     botTimer: null,
   };
   rooms.set(room.code, room);
@@ -143,6 +144,7 @@ function startGame(room) {
   room.finalTurns = new Set();
   room.finishedBy = null;
   room.winnerIds = [];
+  recordMove(room, { type: 'deal' });
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +222,7 @@ function viewFor(room, playerId) {
     winnerIds: room.winnerIds,
     finishedBy: room.finishedBy,
     kirikiId: room.kirikiId,
+    lastMove: room.lastMove,
     turnPlayerId: room.players[room.turn] ? room.players[room.turn].id : null,
     center: room.center ? { suit: room.center.suit, rank: room.center.rank, color: room.center.color } : null,
     players,
@@ -493,6 +496,28 @@ function applyAction(room, player, act) {
   }
 }
 
+const PLAYED_SLOT_FIELD = { j: 'jSlot', q: 'qSlot', kb: 'kbSlot' };
+
+function recordMove(room, move) {
+  room.lastMove = { ...move, seq: (room.lastMove?.seq ?? 0) + 1 };
+}
+
+/** Describes which cards moved, never what they are: every player receives it. */
+function publicMove(player, act) {
+  const move = { type: act.type, playerId: player.id };
+  if (act.type === 'kiriki') return move;
+  const playedField = PLAYED_SLOT_FIELD[act.type];
+  if (!playedField) return { ...move, slot: act.slot };
+  const aimed = { ...move, slot: act[playedField], targetId: act.playerId, targetSlot: act.slot };
+  return act.type === 'j' ? aimed : { ...aimed, tradedSlot: act.mySlot };
+}
+
+function playAction(room, player, act) {
+  const res = applyAction(room, player, act);
+  if (res.ok) recordMove(room, publicMove(player, act));
+  return res;
+}
+
 // ---------------------------------------------------------------------------
 // Bot (modo contra la máquina)
 // ---------------------------------------------------------------------------
@@ -557,7 +582,7 @@ function scheduleBotTurn(room) {
     if (room.state !== 'playing' || isPaused(room)) return;
     const now = room.players[room.turn];
     if (!now || !now.isBot) return;
-    const res = applyAction(room, now, chooseBotAction(room, now));
+    const res = playAction(room, now, chooseBotAction(room, now));
     if (!res.ok) {
       console.error('Jugada del bot rechazada en la sala ' + room.code + ': ' + res.error);
       endTurn(room);
@@ -658,7 +683,7 @@ io.on('connection', (socket) => {
     const clean = cleanName(name);
     const id = socket.id;
     const room = newRoom(newPlayer({ id, name: clean, socketId: id }));
-    room.players.push(newPlayer({ id: 'bot_' + id, name: 'Máquina 🤖', isBot: true }));
+    room.players.push(newPlayer({ id: 'bot_' + id, name: 'Máquina', isBot: true }));
     socket.join(room.code);
     startGame(room);
     if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, token: getPlayer(room, id).token });
@@ -670,7 +695,7 @@ io.on('connection', (socket) => {
     const { room, player } = seatOf(socket);
     if (!room || room.state !== 'playing') return;
     if (isPaused(room)) return fail(socket, 'La partida está en pausa.');
-    const res = applyAction(room, player, act || {});
+    const res = playAction(room, player, act || {});
     if (!res.ok) return fail(socket, res.error);
     broadcast(room);
     scheduleBotTurn(room);
@@ -722,4 +747,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, startGame, applyAction, chooseBotAction, computeLegal, slotView, handScore };
+module.exports = { server, startGame, applyAction, playAction, chooseBotAction, computeLegal, slotView, handScore };

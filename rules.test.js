@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { startGame, applyAction, chooseBotAction, computeLegal, handScore, slotView } = require('./server');
+const { startGame, applyAction, playAction, chooseBotAction, computeLegal, handScore, slotView } = require('./server');
 
 function parseCard(text) {
   const suit = text.slice(-1);
@@ -216,6 +216,15 @@ test('no se puede apuntar a rivales sin cartas', () => {
 test('el bot dice kiriki si la carta del centro ya no mejora su mano', () => {
   const room = makeRoom({ center: '10♠', ana: ['9♥', '8♥', '7♦'] });
   assert.deepEqual(chooseBotAction(room, room.players[0]), { type: 'kiriki' });
+});
+
+test('la última jugada dice qué cartas se movieron, nunca cuáles son', () => {
+  const room = makeRoom({ center: '7♠', ana: ['Q♥', '9♥?'] });
+  const act = { type: 'q', qSlot: 0, mySlot: 1, playerId: 'rival', slot: 0, extra: 'x' };
+  playAction(room, room.players[0], act);
+  assert.deepEqual(room.lastMove, { seq: 1, type: 'q', playerId: 'ana', slot: 0, tradedSlot: 1, targetId: 'rival', targetSlot: 0 });
+  playAction(room, room.players[0], { type: 'swap', slot: 1 });
+  assert.equal(room.lastMove.seq, 1);
 });
 
 test('las partidas entre bots terminan, sin jugadas inválidas ni cartas repetidas', () => {

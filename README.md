@@ -108,7 +108,11 @@ kiriki/
 ├── public/
 │   ├── index.html     # Interfaz
 │   ├── style.css      # Estilos
-│   └── client.js      # Lógica del cliente
+│   ├── client.js      # Lógica del cliente
+│   ├── cards.js       # Dibujo de las cartas
+│   ├── motion.js      # Animaciones de las jugadas
+│   ├── felt.png       # Textura del paño
+│   └── fonts/         # Tipografía del título y las cartas
 └── README.md
 ```
 
