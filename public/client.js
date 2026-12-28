@@ -1,9 +1,9 @@
+const SEAT_KEY = 'kiriki-asiento';
 const socket = io();
 
 let state = null;
 let myId = null;
 let roomCode = null;
-let myName = '';
 let selection = { mode: null, jSlot: null, qSlot: null, kbSlot: null, mySlot: null };
 
 // ---------------------------------------------------------------------------
@@ -52,62 +52,67 @@ socket.on('error', (msg) => {
 });
 
 socket.on('connect', () => {
-  // reconexión: si teníamos sala, intentar volver
-  if (roomCode && myName) {
-    socket.emit('joinRoom', roomCode, myName, (res) => {});
-  }
+  $('connection-lost').classList.add('hidden');
+  const token = sessionStorage.getItem(SEAT_KEY);
+  if (!token) return;
+  socket.emit('resume', token, (res) => {
+    const seatWasReplaced = sessionStorage.getItem(SEAT_KEY) !== token;
+    if (res.ok || seatWasReplaced) return;
+    sessionStorage.removeItem(SEAT_KEY);
+    show('screen-home');
+    $('home-error').textContent = res.error;
+  });
+});
+
+socket.on('disconnect', (reason) => {
+  const openedElsewhere = reason === 'io server disconnect';
+  $('connection-lost').textContent = openedElsewhere
+    ? 'Esta partida se abrió en otra pestaña.'
+    : 'Sin conexión. Reconectando…';
+  $('connection-lost').classList.remove('hidden');
+});
+
+function leaveRoom() {
+  sessionStorage.removeItem(SEAT_KEY);
+  socket.timeout(1000).emit('leaveRoom', () => location.reload());
+}
+
+$('btn-leave-lobby').addEventListener('click', leaveRoom);
+$('btn-leave').addEventListener('click', () => {
+  if (state.state === 'over' || confirm('¿Salir de la partida? No podrás volver a entrar.')) leaveRoom();
 });
 
 // ---------------------------------------------------------------------------
 // Inicio / Lobby
 // ---------------------------------------------------------------------------
-$('btn-create').addEventListener('click', () => {
-  const name = ($('name-input').value || '').trim() || 'Jugador';
-  myName = name;
-  socket.emit('createRoom', name, (res) => {
-    if (res && res.ok) {
-      roomCode = res.roomCode;
-      myId = res.playerId;
-      $('home-error').textContent = '';
-    }
-  });
-});
+function typedName() {
+  return $('name-input').value.trim() || 'Jugador';
+}
+
+function takeSeat(res) {
+  if (!res.ok) {
+    $('home-error').textContent = res.error;
+    return;
+  }
+  sessionStorage.setItem(SEAT_KEY, res.token);
+  $('home-error').textContent = '';
+}
+
+$('btn-create').addEventListener('click', () => socket.emit('createRoom', typedName(), takeSeat));
 
 $('btn-join').addEventListener('click', joinRoom);
 $('code-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
 $('name-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btn-create').click(); });
 
 function joinRoom() {
-  const code = ($('code-input').value || '').trim().toUpperCase();
-  const name = ($('name-input').value || '').trim() || 'Jugador';
+  const code = $('code-input').value.trim().toUpperCase();
   if (!code) { $('home-error').textContent = 'Escribe un código.'; return; }
-  myName = name;
-  socket.emit('joinRoom', code, name, (res) => {
-    if (res && res.ok) {
-      roomCode = res.roomCode;
-      myId = res.playerId;
-      $('home-error').textContent = '';
-    } else {
-      $('home-error').textContent = (res && res.error) || 'No se pudo unir.';
-    }
-  });
+  socket.emit('joinRoom', code, typedName(), takeSeat);
 }
 
 $('btn-start').addEventListener('click', () => socket.emit('startGame'));
 
-$('btn-bot').addEventListener('click', () => {
-  const name = ($('name-input').value || '').trim() || 'Jugador';
-  myName = name;
-  $('home-error').textContent = '';
-  socket.emit('createBotGame', name, (res) => {
-    if (res && res.ok) {
-      roomCode = res.roomCode;
-      myId = res.playerId;
-    } else {
-      $('home-error').textContent = (res && res.error) || 'No se pudo iniciar.';
-    }
-  });
-});
+$('btn-bot').addEventListener('click', () => socket.emit('createBotGame', typedName(), takeSeat));
 
 function renderLobby() {
   show('screen-lobby');
@@ -117,13 +122,13 @@ function renderLobby() {
   for (const p of state.players) {
     const li = document.createElement('li');
     const tag = p.id === state.hostId ? ' 👑' : '';
-    li.innerHTML = '<span>' + escapeHtml(p.name) + tag + '</span><span class="tag">' + (p.isYou ? 'Tú' : 'Listo') + '</span>';
+    li.innerHTML = '<span>' + escapeHtml(p.name) + tag + '</span><span class="tag">' + (p.isYou ? 'Tú' : p.connected ? 'Listo' : 'Desconectado') + '</span>';
     list.appendChild(li);
   }
   const startBtn = $('btn-start');
   if (myId === state.hostId) {
     startBtn.classList.remove('hidden');
-    startBtn.disabled = state.players.length < 2;
+    startBtn.disabled = state.players.filter((p) => p.connected).length < 2;
   } else {
     startBtn.classList.add('hidden');
   }
@@ -169,6 +174,8 @@ function renderGame() {
   const banner = $('turn-banner');
   if (state.state === 'over') {
     banner.textContent = '🏆 ¡' + state.winnerName + ' ganó!';
+  } else if (state.paused) {
+    banner.textContent = '⏸ En pausa';
   } else if (myTurn) {
     banner.textContent = '🎯 Es tu turno';
   } else {
@@ -181,10 +188,10 @@ function renderGame() {
   oppBox.innerHTML = '';
   for (const op of opponents()) {
     const box = document.createElement('div');
-    box.className = 'opponent' + (op.isTurn ? ' active' : '');
+    box.className = 'opponent' + (op.isTurn ? ' active' : '') + (op.connected ? '' : ' absent');
     const name = document.createElement('div');
     name.className = 'op-name';
-    name.textContent = op.name + ' (' + op.cardCount + ')';
+    name.textContent = op.name + ' (' + op.cardCount + ')' + (op.connected ? '' : ' · desconectado');
     box.appendChild(name);
     const cards = document.createElement('div');
     cards.className = 'op-cards';
@@ -379,6 +386,7 @@ function hintText() {
   const m = selection.mode;
   if (!m) {
     if (state.state === 'over') return 'La partida terminó.';
+    if (state.paused) return 'Esperando a que alguien vuelva a conectarse. Si nadie vuelve en unos minutos, ganas tú.';
     const me = myPlayer();
     if (me && me.isTurn) {
       const { draw, pass, reveal } = state.legal;
@@ -423,9 +431,10 @@ function renderActions(myTurn, legal, me) {
   }
 
   if (state.state === 'over') {
-    addBtn('Volver a jugar', () => location.reload(), 'ghost');
+    addBtn('Volver a jugar', leaveRoom, 'ghost');
     return;
   }
+  if (state.paused) return;
 
   if (myTurn) {
     if (legal.reveal.length) addBtn('🔍 Revelar carta', () => setMode('reveal'));

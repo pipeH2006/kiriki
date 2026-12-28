@@ -1,4 +1,5 @@
 const path = require('path');
+const { randomUUID } = require('crypto');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -57,7 +58,13 @@ function makeRoomCode() {
 }
 
 function newPlayer({ id, name, socketId = null, isBot = false }) {
-  return { id, name, socketId, connected: true, isBot, slots: Array(4).fill(null), seenBy: [[], [], [], []] };
+  return {
+    id, name, socketId, connected: true, isBot,
+    token: randomUUID(),
+    graceTimer: null,
+    slots: Array(4).fill(null),
+    seenBy: [[], [], [], []],
+  };
 }
 
 function newRoom(host) {
@@ -78,8 +85,21 @@ function newRoom(host) {
   return room;
 }
 
-function findRoomOf(socket) {
-  return [...rooms.values()].find((r) => r.players.some((p) => p.socketId === socket.id));
+function findSeat(matches) {
+  for (const room of rooms.values()) {
+    const player = room.players.find(matches);
+    if (player) return { room, player };
+  }
+  return {};
+}
+
+function seatOf(socket) {
+  return findSeat((p) => p.socketId === socket.id);
+}
+
+function seatWithToken(token) {
+  if (typeof token !== 'string') return {};
+  return findSeat((p) => p.token === token);
 }
 
 function getPlayer(room, id) {
@@ -200,6 +220,7 @@ function viewFor(room, playerId) {
   return {
     roomCode: room.code,
     state: room.state,
+    paused: isPaused(room),
     hostId: room.hostId,
     youId: playerId,
     winnerId: room.winnerId,
@@ -228,13 +249,15 @@ function cardCount(p) {
 }
 
 function checkWin(room, p) {
-  if (cardCount(p) === 0) {
-    room.state = 'over';
-    room.winnerId = p.id;
-    room.winnerName = p.name;
-    return true;
-  }
-  return false;
+  if (cardCount(p) > 0) return false;
+  endGame(room, p);
+  return true;
+}
+
+function endGame(room, winner) {
+  room.state = 'over';
+  room.winnerId = winner.id;
+  room.winnerName = winner.name;
 }
 
 function playToCenter(room, player, slot) {
@@ -253,6 +276,19 @@ function nextTurn(room) {
       return;
     }
   }
+}
+
+function connectedCount(room) {
+  return room.players.filter((p) => p.connected).length;
+}
+
+function isPaused(room) {
+  return room.state === 'playing' && connectedCount(room) < 2;
+}
+
+function skipAbsentTurn(room) {
+  if (room.state !== 'playing' || isPaused(room)) return;
+  if (!room.players[room.turn].connected) nextTurn(room);
 }
 
 function fail(socket, msg) {
@@ -483,13 +519,13 @@ function botDelayMs() {
 }
 
 function scheduleBotTurn(room) {
-  if (room.state !== 'playing') return;
+  if (room.state !== 'playing' || isPaused(room)) return;
   const cur = room.players[room.turn];
   if (!cur || !cur.isBot) return;
   if (room.botTimer) clearTimeout(room.botTimer);
   room.botTimer = setTimeout(() => {
     room.botTimer = null;
-    if (room.state !== 'playing') return;
+    if (room.state !== 'playing' || isPaused(room)) return;
     const now = room.players[room.turn];
     if (!now || !now.isBot) return;
     const res = applyAction(room, now, chooseBotAction(room, now));
@@ -503,23 +539,63 @@ function scheduleBotTurn(room) {
 }
 
 // ---------------------------------------------------------------------------
+// Ausencias y reconexión
+// ---------------------------------------------------------------------------
+function reconnectGraceMs() {
+  return Number(process.env.RECONNECT_GRACE_MS ?? 2 * 60 * 1000);
+}
+
+function markAbsent(room, player) {
+  player.connected = false;
+  player.socketId = null;
+  skipAbsentTurn(room);
+}
+
+function settleAbsence(room, player) {
+  player.graceTimer = null;
+  if (room.state === 'lobby') removeFromLobby(room, player);
+  settleRoom(room);
+  broadcast(room);
+}
+
+function settleRoom(room) {
+  const humans = room.players.filter((p) => !p.isBot);
+  if (humans.some((p) => p.graceTimer)) return;
+  const present = humans.find((p) => p.connected);
+  if (!present) closeRoom(room);
+  else if (isPaused(room)) endGame(room, present);
+}
+
+function removeFromLobby(room, player) {
+  room.players = room.players.filter((p) => p !== player);
+  if (room.hostId === player.id && room.players.length > 0) {
+    room.hostId = (room.players.find((p) => p.connected) ?? room.players[0]).id;
+  }
+}
+
+function closeRoom(room) {
+  clearTimeout(room.botTimer);
+  rooms.delete(room.code);
+}
+
+// ---------------------------------------------------------------------------
 // Conexiones
 // ---------------------------------------------------------------------------
 const ALREADY_IN_ROOM = 'Ya estás en una sala.';
 
 io.on('connection', (socket) => {
   socket.on('createRoom', (name, cb) => {
-    if (findRoomOf(socket)) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
+    if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
     const clean = String(name || 'Jugador').slice(0, 16) || 'Jugador';
     const id = socket.id;
     const room = newRoom(newPlayer({ id, name: clean, socketId: id }));
     socket.join(room.code);
-    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, playerId: id });
+    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, token: getPlayer(room, id).token });
     broadcast(room);
   });
 
   socket.on('joinRoom', (code, name, cb) => {
-    if (findRoomOf(socket)) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
+    if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
     const room = rooms.get(String(code || '').toUpperCase());
     if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Sala no encontrada.' });
     if (room.state !== 'lobby') return typeof cb === 'function' && cb({ ok: false, error: 'La partida ya comenzó.' });
@@ -528,79 +604,81 @@ io.on('connection', (socket) => {
     const id = socket.id;
     room.players.push(newPlayer({ id, name: clean, socketId: id }));
     socket.join(room.code);
-    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, playerId: id });
+    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, token: getPlayer(room, id).token });
     broadcast(room);
   });
 
   socket.on('startGame', () => {
-    const room = findRoomOf(socket);
+    const { room } = seatOf(socket);
     if (!room) return;
-    if (room.hostId !== socket.id) return fail(socket, 'Solo el anfitrión puede iniciar.');
-    if (room.players.length < 2) return fail(socket, 'Se necesitan al menos 2 jugadores.');
+    if (getPlayer(room, room.hostId).socketId !== socket.id) return fail(socket, 'Solo el anfitrión puede iniciar.');
+    if (connectedCount(room) < 2) return fail(socket, 'Se necesitan al menos 2 jugadores conectados.');
     if (room.state !== 'lobby') return;
     startGame(room);
+    skipAbsentTurn(room);
     broadcast(room);
   });
 
   // Jugar contra la máquina
   socket.on('createBotGame', (name, cb) => {
-    if (findRoomOf(socket)) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
+    if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
     const clean = String(name || 'Jugador').slice(0, 16) || 'Jugador';
     const id = socket.id;
     const room = newRoom(newPlayer({ id, name: clean, socketId: id }));
     room.players.push(newPlayer({ id: 'bot_' + id, name: 'Máquina 🤖', isBot: true }));
     socket.join(room.code);
     startGame(room);
-    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, playerId: id });
+    if (typeof cb === 'function') cb({ ok: true, roomCode: room.code, token: getPlayer(room, id).token });
     broadcast(room);
     scheduleBotTurn(room);
   });
 
   socket.on('action', (act) => {
-    const room = findRoomOf(socket);
-    if (!room) return;
-    const player = room.players.find((p) => p.socketId === socket.id);
-    if (!player || room.state !== 'playing') return;
+    const { room, player } = seatOf(socket);
+    if (!room || room.state !== 'playing') return;
+    if (isPaused(room)) return fail(socket, 'La partida está en pausa.');
     const res = applyAction(room, player, act || {});
     if (!res.ok) return fail(socket, res.error);
     broadcast(room);
     scheduleBotTurn(room);
   });
 
-  socket.on('disconnect', () => {
-    for (const room of rooms.values()) {
-      const p = room.players.find((pl) => pl.socketId === socket.id);
-      if (!p) continue;
+  socket.on('resume', (token, cb) => {
+    if (typeof cb !== 'function') return;
+    if (seatOf(socket).room) return cb({ ok: false, error: ALREADY_IN_ROOM });
+    const { room, player } = seatWithToken(token);
+    if (!player) return cb({ ok: false, error: 'Esa partida ya no está disponible.' });
+    const previousSocket = io.sockets.sockets.get(player.socketId);
+    clearTimeout(player.graceTimer);
+    player.graceTimer = null;
+    player.socketId = socket.id;
+    player.connected = true;
+    previousSocket?.disconnect(true);
+    socket.join(room.code);
+    settleRoom(room);
+    skipAbsentTurn(room);
+    cb({ ok: true });
+    broadcast(room);
+    scheduleBotTurn(room);
+  });
 
-      const isBotRoom = room.players.some((pl) => pl.isBot);
-      if (isBotRoom) {
-        // Modo contra la máquina: al salir el humano, se cierra la sala
-        if (room.botTimer) clearTimeout(room.botTimer);
-        rooms.delete(room.code);
-        continue;
-      }
-
-      if (room.state === 'lobby') {
-        room.players = room.players.filter((pl) => pl.socketId !== socket.id);
-        if (room.players.length === 0) rooms.delete(room.code);
-        else {
-          if (room.hostId === p.id) room.hostId = room.players[0].id;
-          broadcast(room);
-        }
-      } else if (room.state === 'playing') {
-        p.connected = false;
-        p.socketId = null;
-        const alive = room.players.filter((pl) => pl.connected);
-        if (alive.length <= 1) {
-          room.state = 'over';
-          room.winnerId = alive[0] ? alive[0].id : null;
-          room.winnerName = alive[0] ? alive[0].name : null;
-        } else if (room.turn === room.players.indexOf(p)) {
-          nextTurn(room);
-        }
-        broadcast(room);
-      }
+  socket.on('leaveRoom', (cb) => {
+    const { room, player } = seatOf(socket);
+    if (room) {
+      player.token = null;
+      markAbsent(room, player);
+      settleAbsence(room, player);
     }
+    if (typeof cb === 'function') cb();
+  });
+
+  socket.on('disconnect', () => {
+    const { room, player } = seatOf(socket);
+    if (!room) return;
+    markAbsent(room, player);
+    player.graceTimer = setTimeout(() => settleAbsence(room, player), reconnectGraceMs());
+    player.graceTimer.unref();
+    broadcast(room);
   });
 });
 

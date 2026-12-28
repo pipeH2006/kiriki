@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div id="connection-lost" class="hidden" role="status"></div>
   <div id="app">
 
     <!-- ===== Pantalla de inicio ===== -->
@@ -36,6 +37,7 @@
         <p class="hint">Comparte este código con tus amigos para que se unan.</p>
         <ul id="lobby-players" class="players"></ul>
         <button id="btn-start" class="primary hidden">Iniciar partida</button>
+        <button id="btn-leave-lobby" class="ghost">Salir de la sala</button>
         <p id="lobby-error" class="error"></p>
       </div>
     </section>
@@ -49,6 +51,7 @@
         <div id="turn-banner"></div>
         <div class="hdr-right">
           <button id="btn-rules2" class="ghost small">Reglas</button>
+          <button id="btn-leave" class="ghost small">Salir</button>
         </div>
       </header>
 

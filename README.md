@@ -23,7 +23,7 @@ misma URL desde varios navegadores (o usa una herramienta como ngrok para compar
 npm test
 ```
 
-Comprueba las reglas y juega una partida completa contra el bot. Levanta su propio
+Comprueba las reglas y la reconexión, y juega una partida completa contra el bot. Levanta su propio
 servidor, así que no hace falta tener el juego abierto.
 
 ## Cómo desplegarlo gratis (para jugar online con amigos)
@@ -87,6 +87,7 @@ Si en el centro hay una carta y tú tienes una numérica del **mismo valor o pal
 kiriki/
 ├── server.js          # Servidor Node.js + Socket.IO (lógica, estado del juego y bot)
 ├── rules.test.js      # Pruebas de las reglas
+├── reconnection.test.js  # Pruebas de reconexión
 ├── test-bot.js        # Prueba de una partida completa contra el bot
 ├── package.json
 ├── public/
@@ -108,6 +109,9 @@ cambiar algo, dímelo:
   "Revelar" (cuesta un turno).
 - **Robar**: la carta robada queda boca arriba en una casilla vacía; si no tienes
   ninguna, reemplaza una de tus cartas visibles.
-- **Desconexión**: si un jugador se desconecta a mitad de partida, su turno se salta.
+- **Desconexión**: si a un jugador se le cae la conexión, tiene 2 minutos para volver a su
+  sitio, con sus mismas cartas; basta con recargar la misma pestaña. Mientras tanto se salta
+  su turno o, si queda un solo jugador conectado, la partida se pausa. Si nadie vuelve a
+  tiempo, gana quien siga conectado. Con el botón **Salir** se abandona sin poder volver.
 
 El límite actual de jugadores por sala es 6.
