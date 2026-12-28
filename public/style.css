@@ -187,7 +187,6 @@ button.danger { background: var(--red); color: #fff; }
 
 #center-area { display: flex; align-items: center; gap: 18px; }
 .center-info { text-align: center; color: var(--muted); }
-#deck-info { font-size: 14px; margin-top: 6px; }
 
 #my-area {
   width: 100%;

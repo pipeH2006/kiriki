@@ -62,6 +62,7 @@ function newPlayer({ id, name, socketId = null, isBot = false }) {
     id, name, socketId, connected: true, isBot,
     token: randomUUID(),
     graceTimer: null,
+    hasLeft: false,
     slots: Array(4).fill(null),
     seenBy: [[], [], [], []],
   };
@@ -73,13 +74,13 @@ function newRoom(host) {
     hostId: host.id,
     state: 'lobby', // lobby | playing | over
     players: [host],
-    deck: [],
     center: null,
     turn: 0,
-    winnerId: null,
-    winnerName: null,
+    kirikiId: null,
+    finalTurns: new Set(),
+    finishedBy: null,
+    winnerIds: [],
     botTimer: null,
-    discardPile: [],
   };
   rooms.set(room.code, room);
   return room;
@@ -121,8 +122,6 @@ function startGame(room) {
     }
   }
   room.center = center;
-  room.deck = deck;
-  room.discardPile = [];
 
   // Repartir 4 cartas a cada jugador (matriz 2x2)
   for (const p of room.players) {
@@ -140,8 +139,10 @@ function startGame(room) {
 
   room.turn = 0;
   room.state = 'playing';
-  room.winnerId = null;
-  room.winnerName = null;
+  room.kirikiId = null;
+  room.finalTurns = new Set();
+  room.finishedBy = null;
+  room.winnerIds = [];
 }
 
 // ---------------------------------------------------------------------------
@@ -151,30 +152,28 @@ function slotView(room, viewerId, ownerId, slot) {
   const owner = getPlayer(room, ownerId);
   const s = owner.slots[slot];
   if (!s || !s.card) return null;
-  if (viewerId === ownerId) {
+  if (viewerId === ownerId && room.state !== 'over') {
     return s.faceUp ? { suit: s.card.suit, rank: s.card.rank, color: s.card.color } : { hidden: true };
   }
   // Otro jugador: solo ve la carta si la ha "espiado" antes (J) o en un intercambio con vista
-  return owner.seenBy[slot].includes(viewerId)
+  return room.state === 'over' || owner.seenBy[slot].includes(viewerId)
     ? { suit: s.card.suit, rank: s.card.rank, color: s.card.color }
     : { hidden: true };
-}
-
-function hasPlay(legal) {
-  return [legal.discard, legal.redK, legal.j, legal.q, legal.kb].some((slots) => slots.length > 0);
 }
 
 function computeLegal(room, p) {
   const myTurn = room.players[room.turn].id === p.id;
   const legal = {
-    reveal: [], discard: [], redK: [], redKOut: [],
-    j: [], q: [], kb: [], block: [],
-    draw: false, pass: false,
+    reveal: [], discard: [], redKOut: [],
+    j: [], q: [], kb: [], block: [], swap: [],
+    kiriki: myTurn && !room.kirikiId,
   };
-  const hasCardToSwap = cardCount(p) > 1;
+  const hasRivalCard = room.players.some((q) => q !== p && cardCount(q) > 0);
+  const hasCardToTrade = cardCount(p) > 1 && hasRivalCard;
   for (let i = 0; i < 4; i++) {
     const s = p.slots[i];
     if (!s || !s.card) continue;
+    if (myTurn) legal.swap.push(i);
     if (!s.faceUp) {
       if (myTurn) legal.reveal.push(i);
       continue;
@@ -182,23 +181,17 @@ function computeLegal(room, p) {
     const r = s.card.rank;
     const c = s.card.color;
     if (r === 'K' && c === 'red') {
-      legal.redK.push(i);
       legal.redKOut.push(i);
     } else if (r === 'J') {
-      legal.j.push(i);
+      if (hasRivalCard) legal.j.push(i);
     } else if (r === 'Q') {
-      if (hasCardToSwap) legal.q.push(i);
+      if (hasCardToTrade) legal.q.push(i);
     } else if (r === 'K' && c === 'black') {
-      if (hasCardToSwap) legal.kb.push(i);
+      if (hasCardToTrade) legal.kb.push(i);
     } else if (room.center && matchesCenter(s.card, room.center)) {
       legal.discard.push(i);
-      legal.block.push(i);
+      if (!room.kirikiId) legal.block.push(i);
     }
-  }
-  if (myTurn && !hasPlay(legal)) {
-    const hasSlotForDraw = p.slots.some((s) => s === null || s.faceUp);
-    legal.draw = hasSlotForDraw && (room.deck.length > 0 || room.discardPile.length > 0);
-    legal.pass = true;
   }
   return legal;
 }
@@ -211,7 +204,8 @@ function viewFor(room, playerId) {
       id: q.id,
       name: q.name,
       connected: q.connected,
-      cardCount: q.slots.filter((s) => s && s.card).length,
+      cardCount: cardCount(q),
+      score: room.state === 'over' ? handScore(q) : null,
       isTurn: room.state === 'playing' && room.turn === room.players.indexOf(q),
       isYou: q.id === playerId,
       slots,
@@ -223,11 +217,11 @@ function viewFor(room, playerId) {
     paused: isPaused(room),
     hostId: room.hostId,
     youId: playerId,
-    winnerId: room.winnerId,
-    winnerName: room.winnerName,
+    winnerIds: room.winnerIds,
+    finishedBy: room.finishedBy,
+    kirikiId: room.kirikiId,
     turnPlayerId: room.players[room.turn] ? room.players[room.turn].id : null,
     center: room.center ? { suit: room.center.suit, rank: room.center.rank, color: room.center.color } : null,
-    deckCount: room.deck.length,
     players,
     legal: computeLegal(room, p),
   };
@@ -248,34 +242,63 @@ function cardCount(p) {
   return p.slots.filter((s) => s && s.card).length;
 }
 
-function checkWin(room, p) {
-  if (cardCount(p) > 0) return false;
-  endGame(room, p);
+function cardPoints({ rank, color }) {
+  if (rank === 'K') return color === 'red' ? 0 : 13;
+  return { A: 1, J: 11, Q: 12 }[rank] ?? Number(rank);
+}
+
+function handScore(p) {
+  return p.slots.filter(Boolean).reduce((sum, s) => sum + cardPoints(s.card), 0);
+}
+
+function endGame(room, winners, finishedBy) {
+  room.state = 'over';
+  room.finishedBy = finishedBy;
+  room.winnerIds = winners.map((p) => p.id);
+}
+
+function endByPoints(room) {
+  const contenders = room.players.filter((p) => !p.hasLeft);
+  const lowest = Math.min(...contenders.map(handScore));
+  endGame(room, contenders.filter((p) => handScore(p) === lowest), 'points');
+}
+
+function declareKiriki(room, player) {
+  room.kirikiId = player.id;
+  room.finalTurns = new Set(room.players.filter((p) => p !== player).map((p) => p.id));
+}
+
+function settleEmptyHand(room, player) {
+  if (cardCount(player) > 0) return false;
+  if (!room.kirikiId) declareKiriki(room, player);
+  room.finalTurns.delete(player.id);
+  if (room.players[room.turn] === player) endTurn(room);
   return true;
 }
 
-function endGame(room, winner) {
-  room.state = 'over';
-  room.winnerId = winner.id;
-  room.winnerName = winner.name;
-}
-
 function playToCenter(room, player, slot) {
-  room.discardPile.push(room.center);
   room.center = player.slots[slot].card;
   player.slots[slot] = null;
   player.seenBy[slot] = [];
+}
+
+function endTurn(room) {
+  room.finalTurns.delete(room.players[room.turn].id);
+  nextTurn(room);
 }
 
 function nextTurn(room) {
   const n = room.players.length;
   for (let i = 1; i <= n; i++) {
     const idx = (room.turn + i) % n;
-    if (room.players[idx].connected) {
+    const candidate = room.players[idx];
+    const canPlay = candidate.connected && (!room.kirikiId || room.finalTurns.has(candidate.id));
+    if (canPlay) {
       room.turn = idx;
       return;
     }
   }
+  if (room.kirikiId) endByPoints(room);
 }
 
 function connectedCount(room) {
@@ -314,7 +337,14 @@ function swapCards(ownerA, slotA, ownerB, slotB, blind) {
   }
 }
 
+const SLOT_FIELDS = ['slot', 'jSlot', 'qSlot', 'kbSlot', 'mySlot'];
+
+function hasInvalidSlot(act) {
+  return SLOT_FIELDS.some((field) => act[field] !== undefined && ![0, 1, 2, 3].includes(act[field]));
+}
+
 function applyAction(room, player, act) {
+  if (hasInvalidSlot(act)) return { ok: false, error: 'Casilla inválida.' };
   const myTurn = room.state === 'playing' && room.players[room.turn].id === player.id;
 
   switch (act.type) {
@@ -326,7 +356,7 @@ function applyAction(room, player, act) {
       if (!s || !s.card) return { ok: false, error: 'Esa casilla está vacía.' };
       if (s.faceUp) return { ok: false, error: 'Esa carta ya está visible.' };
       s.faceUp = true;
-      nextTurn(room);
+      endTurn(room);
       return { ok: true };
     }
 
@@ -341,7 +371,7 @@ function applyAction(room, player, act) {
         return { ok: false, error: 'Debe coincidir en valor o palo con la carta del centro.' };
       }
       playToCenter(room, player, i);
-      checkWin(room, player);
+      settleEmptyHand(room, player);
       // Regla: si es tu turno y coincide, no pierdes el turno (otra jugada)
       return { ok: true };
     }
@@ -354,7 +384,7 @@ function applyAction(room, player, act) {
       if (!s.faceUp) return { ok: false, error: 'Debes revelar esa carta antes de lanzarla.' };
       if (!(s.card.rank === 'K' && s.card.color === 'red')) return { ok: false, error: 'No es una K roja.' };
       playToCenter(room, player, i);
-      checkWin(room, player);
+      settleEmptyHand(room, player);
       return { ok: true };
     }
 
@@ -371,7 +401,7 @@ function applyAction(room, player, act) {
       // Descartar la J y espiar la carta
       playToCenter(room, player, i);
       target.seenBy[act.slot].push(player.id);
-      if (!checkWin(room, player)) nextTurn(room);
+      if (!settleEmptyHand(room, player)) endTurn(room);
       return { ok: true };
     }
 
@@ -392,7 +422,7 @@ function applyAction(room, player, act) {
       // Descartar la Q y hacer el cambio a ciegas
       playToCenter(room, player, i);
       swapCards(player, mi, target, act.slot, true);
-      nextTurn(room);
+      endTurn(room);
       return { ok: true };
     }
 
@@ -415,13 +445,14 @@ function applyAction(room, player, act) {
       // Descartar la K negra y cambiar viendo
       playToCenter(room, player, i);
       swapCards(player, mi, target, act.slot, false);
-      nextTurn(room);
+      endTurn(room);
       return { ok: true };
     }
 
     // ---- Bloqueo: lanzar fuera de turno una carta del mismo valor o palo (roba el turno) ----
     case 'block': {
       if (myTurn) return { ok: false, error: 'Estás en tu turno: lanza la carta normalmente.' };
+      if (room.kirikiId) return { ok: false, error: 'En la última ronda no se puede bloquear.' };
       const i = act.slot;
       const s = player.slots[i];
       if (!s || !s.card) return { ok: false, error: 'Esa casilla está vacía.' };
@@ -430,44 +461,30 @@ function applyAction(room, player, act) {
         return { ok: false, error: 'Solo puedes bloquear con una carta del mismo valor o palo que el centro.' };
       }
       playToCenter(room, player, i);
-      checkWin(room, player);
       // Roba el turno: pasa a ser tu turno
       room.turn = room.players.indexOf(player);
+      settleEmptyHand(room, player);
       return { ok: true };
     }
 
-    // ---- Robar carta del mazo ----
-    case 'draw': {
+    // ---- Tomar la carta del centro a cambio de una propia ----
+    case 'swap': {
       if (!myTurn) return { ok: false, error: 'No es tu turno.' };
-      if (hasPlay(computeLegal(room, player))) return { ok: false, error: 'Tienes una carta para jugar: no puedes robar.' };
-      const empty = player.slots.findIndex((s) => s === null);
-      if (empty === -1) {
-        if (act.replaceSlot == null) return { ok: false, error: 'Elige una carta visible para reemplazar.' };
-        const r = player.slots[act.replaceSlot];
-        if (!r || !r.card || !r.faceUp) return { ok: false, error: 'Elige una carta visible para reemplazar.' };
-      }
-      if (room.deck.length === 0 && room.discardPile.length > 0) {
-        room.deck = shuffle(room.discardPile);
-        room.discardPile = [];
-      }
-      if (room.deck.length === 0) return { ok: false, error: 'El mazo está vacío.' };
-      const card = room.deck.pop();
-      if (empty !== -1) {
-        player.slots[empty] = { card, faceUp: true };
-      } else {
-        room.discardPile.push(player.slots[act.replaceSlot].card);
-        player.slots[act.replaceSlot] = { card, faceUp: true };
-        player.seenBy[act.replaceSlot] = [];
-      }
-      nextTurn(room);
+      const s = player.slots[act.slot];
+      if (!s || !s.card) return { ok: false, error: 'Esa casilla está vacía.' };
+      const taken = room.center;
+      playToCenter(room, player, act.slot);
+      player.slots[act.slot] = { card: taken, faceUp: true };
+      endTurn(room);
       return { ok: true };
     }
 
-    // ---- Pasar ----
-    case 'pass': {
+    // ---- Decir kiriki: los demás juegan un turno más ----
+    case 'kiriki': {
       if (!myTurn) return { ok: false, error: 'No es tu turno.' };
-      if (hasPlay(computeLegal(room, player))) return { ok: false, error: 'Tienes una carta para jugar: no puedes pasar.' };
-      nextTurn(room);
+      if (room.kirikiId) return { ok: false, error: 'Ya dijeron kiriki.' };
+      declareKiriki(room, player);
+      endTurn(room);
       return { ok: true };
     }
 
@@ -479,10 +496,18 @@ function applyAction(room, player, act) {
 // ---------------------------------------------------------------------------
 // Bot (modo contra la máquina)
 // ---------------------------------------------------------------------------
-function botSwapOutSlot(bot, played) {
-  const candidates = [0, 1, 2, 3].filter((i) => i !== played && bot.slots[i]);
-  const hidden = candidates.find((i) => !bot.slots[i].faceUp);
-  return hidden ?? candidates[0];
+const HIDDEN_CARD_ESTIMATE = 6.5;
+const KIRIKI_MAX_SCORE = 8;
+const MIN_SWAP_GAIN = 2;
+
+function estimatedPoints(slot) {
+  return slot.faceUp ? cardPoints(slot.card) : HIDDEN_CARD_ESTIMATE;
+}
+
+function worstSlot(bot, played) {
+  return [0, 1, 2, 3]
+    .filter((i) => i !== played && bot.slots[i])
+    .sort((a, b) => estimatedPoints(bot.slots[b]) - estimatedPoints(bot.slots[a]))[0];
 }
 
 function randomItem(items) {
@@ -490,28 +515,32 @@ function randomItem(items) {
 }
 
 function pickOpponentCard(room, bot) {
-  const opponent = randomItem(room.players.filter((p) => p.id !== bot.id && p.connected));
+  const opponent = randomItem(room.players.filter((p) => p !== bot && cardCount(p) > 0));
   const slot = randomItem([0, 1, 2, 3].filter((i) => opponent.slots[i]));
   return { playerId: opponent.id, slot };
 }
 
 function chooseBotAction(room, bot) {
   const legal = computeLegal(room, bot);
+  const score = bot.slots.filter(Boolean).reduce((sum, s) => sum + estimatedPoints(s), 0);
 
   if (legal.discard.length) return { type: 'discard', slot: legal.discard[0] };
-  if (legal.redK.length) return { type: 'redk', slot: legal.redK[0] };
+  if (legal.kiriki && score <= KIRIKI_MAX_SCORE) return { type: 'kiriki' };
   if (legal.kb.length) {
     const [kbSlot] = legal.kb;
-    return { type: 'kb', kbSlot, mySlot: botSwapOutSlot(bot, kbSlot), ...pickOpponentCard(room, bot) };
+    return { type: 'kb', kbSlot, mySlot: worstSlot(bot, kbSlot), ...pickOpponentCard(room, bot) };
   }
   if (legal.q.length) {
     const [qSlot] = legal.q;
-    return { type: 'q', qSlot, mySlot: botSwapOutSlot(bot, qSlot), ...pickOpponentCard(room, bot) };
+    return { type: 'q', qSlot, mySlot: worstSlot(bot, qSlot), ...pickOpponentCard(room, bot) };
   }
   if (legal.j.length) return { type: 'j', jSlot: legal.j[0], ...pickOpponentCard(room, bot) };
-  if (legal.reveal.length) return { type: 'reveal', slot: legal.reveal[0] };
-  if (legal.draw) return { type: 'draw', replaceSlot: randomItem([0, 1, 2, 3]) };
-  return { type: 'pass' };
+
+  const worst = worstSlot(bot);
+  const swapGain = estimatedPoints(bot.slots[worst]) - cardPoints(room.center);
+  if (swapGain < MIN_SWAP_GAIN && legal.reveal.length) return { type: 'reveal', slot: legal.reveal[0] };
+  if (swapGain <= 0 && legal.kiriki) return { type: 'kiriki' };
+  return { type: 'swap', slot: worst };
 }
 
 function botDelayMs() {
@@ -531,7 +560,7 @@ function scheduleBotTurn(room) {
     const res = applyAction(room, now, chooseBotAction(room, now));
     if (!res.ok) {
       console.error('Jugada del bot rechazada en la sala ' + room.code + ': ' + res.error);
-      nextTurn(room);
+      endTurn(room);
     }
     broadcast(room);
     scheduleBotTurn(room);
@@ -563,7 +592,7 @@ function settleRoom(room) {
   if (humans.some((p) => p.graceTimer)) return;
   const present = humans.find((p) => p.connected);
   if (!present) closeRoom(room);
-  else if (isPaused(room)) endGame(room, present);
+  else if (isPaused(room)) endGame(room, [present], 'absence');
 }
 
 function removeFromLobby(room, player) {
@@ -581,12 +610,16 @@ function closeRoom(room) {
 // ---------------------------------------------------------------------------
 // Conexiones
 // ---------------------------------------------------------------------------
+function cleanName(name) {
+  return (typeof name === 'string' && name.slice(0, 16)) || 'Jugador';
+}
+
 const ALREADY_IN_ROOM = 'Ya estás en una sala.';
 
 io.on('connection', (socket) => {
   socket.on('createRoom', (name, cb) => {
     if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
-    const clean = String(name || 'Jugador').slice(0, 16) || 'Jugador';
+    const clean = cleanName(name);
     const id = socket.id;
     const room = newRoom(newPlayer({ id, name: clean, socketId: id }));
     socket.join(room.code);
@@ -596,11 +629,11 @@ io.on('connection', (socket) => {
 
   socket.on('joinRoom', (code, name, cb) => {
     if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
-    const room = rooms.get(String(code || '').toUpperCase());
+    const room = typeof code === 'string' && rooms.get(code.toUpperCase());
     if (!room) return typeof cb === 'function' && cb({ ok: false, error: 'Sala no encontrada.' });
     if (room.state !== 'lobby') return typeof cb === 'function' && cb({ ok: false, error: 'La partida ya comenzó.' });
     if (room.players.length >= 6) return typeof cb === 'function' && cb({ ok: false, error: 'Sala llena (máx. 6).' });
-    const clean = String(name || 'Jugador').slice(0, 16) || 'Jugador';
+    const clean = cleanName(name);
     const id = socket.id;
     room.players.push(newPlayer({ id, name: clean, socketId: id }));
     socket.join(room.code);
@@ -622,7 +655,7 @@ io.on('connection', (socket) => {
   // Jugar contra la máquina
   socket.on('createBotGame', (name, cb) => {
     if (seatOf(socket).room) return typeof cb === 'function' && cb({ ok: false, error: ALREADY_IN_ROOM });
-    const clean = String(name || 'Jugador').slice(0, 16) || 'Jugador';
+    const clean = cleanName(name);
     const id = socket.id;
     const room = newRoom(newPlayer({ id, name: clean, socketId: id }));
     room.players.push(newPlayer({ id: 'bot_' + id, name: 'Máquina 🤖', isBot: true }));
@@ -666,6 +699,7 @@ io.on('connection', (socket) => {
     const { room, player } = seatOf(socket);
     if (room) {
       player.token = null;
+      player.hasLeft = true;
       markAbsent(room, player);
       settleAbsence(room, player);
     }
@@ -688,4 +722,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, startGame, applyAction, chooseBotAction, slotView };
+module.exports = { server, startGame, applyAction, chooseBotAction, computeLegal, slotView, handScore };

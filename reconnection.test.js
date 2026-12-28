@@ -73,6 +73,7 @@ async function comeBack(token) {
   return Object.assign(client, { reply });
 }
 
+const winnerNames = (state) => state.winnerIds.map((id) => state.players.find((p) => p.id === id).name);
 const ownHand = (state) => state.players.find((p) => p.isYou).slots;
 
 test('quien se cae pausa la partida de dos y vuelve con su mano y su turno', async () => {
@@ -105,7 +106,7 @@ test('si nadie vuelve a tiempo gana quien sigue conectado y el asiento caduca al
   const [ana, beto] = await startPlaying('Ana', 'Beto');
   ana.socket.close();
   const over = await waitFor(beto, (s) => s.state === 'over');
-  assert.equal(over.winnerName, 'Beto');
+  assert.deepEqual(winnerNames(over), ['Beto']);
 
   beto.socket.close();
   await sleep(3 * Number(SHORT_GRACE_MS));
@@ -118,7 +119,7 @@ test('quien vuelve gana si el rival salió de la partida mientras tanto', async 
   await waitFor(beto, (s) => s.paused);
   await ask(beto, 'leaveRoom');
   const back = await comeBack(ana.token);
-  assert.equal((await waitFor(back, (s) => s.state === 'over')).winnerName, 'Ana');
+  assert.deepEqual(winnerNames(await waitFor(back, (s) => s.state === 'over')), ['Ana']);
 });
 
 test('quien vuelve gana si el plazo del rival venció mientras tanto', async () => {
@@ -130,7 +131,7 @@ test('quien vuelve gana si el plazo del rival venció mientras tanto', async () 
   beto.socket.close();
   await sleep(3 * Number(SHORT_GRACE_MS));
   const back = await comeBack(beto.token);
-  assert.equal((await waitFor(back, (s) => s.state === 'over')).winnerName, 'Beto');
+  assert.deepEqual(winnerNames(await waitFor(back, (s) => s.state === 'over')), ['Beto']);
 });
 
 test('con tres jugadores se salta el turno del ausente, que puede volver', async () => {
@@ -174,8 +175,8 @@ test('quien vuelve a tiempo a la sala de espera conserva su sitio al vencer el p
   assert.deepEqual(beto.state.players.map((p) => [p.name, p.connected]), [['Ana', true], ['Beto', true]]);
 });
 
-const visibleTable = ({ center, deckCount, turnPlayerId, players }) => (
-  { center, deckCount, turnPlayerId, cardCounts: players.map((p) => p.cardCount) }
+const visibleTable = ({ center, turnPlayerId, players }) => (
+  { center, turnPlayerId, cardCounts: players.map((p) => p.cardCount) }
 );
 
 async function leaveBotWaitingAndReturn() {
@@ -212,7 +213,7 @@ test('volver desde otra pestaña desconecta la anterior sin soltar el asiento', 
 test('salir termina la partida de dos al instante y anula el asiento', async () => {
   const [ana, beto] = await startPlaying('Ana', 'Beto');
   await ask(ana, 'leaveRoom');
-  assert.equal((await waitFor(beto, (s) => s.state === 'over')).winnerName, 'Beto');
+  assert.deepEqual(winnerNames(await waitFor(beto, (s) => s.state === 'over')), ['Beto']);
   assert.equal((await comeBack(ana.token)).reply.ok, false);
 });
 
@@ -223,4 +224,17 @@ test('el asiento solo se recupera con su clave, que nunca se envía a los rivale
   for (const guess of [anaId, '', null, undefined, {}, 'otra']) {
     assert.equal((await comeBack(guess)).reply.ok, false);
   }
+});
+
+test('un nombre o un código con formato inválido no tumba el servidor', async () => {
+  const unprintable = { toString: null, valueOf: null };
+  const ana = await connect();
+  assert.equal((await ask(ana, 'joinRoom', unprintable, 'Ana')).ok, false);
+  const { roomCode } = await ask(ana, 'createRoom', unprintable);
+  const beto = await connect();
+  assert.equal((await ask(beto, 'joinRoom', roomCode, unprintable)).ok, true);
+  const caro = await connect();
+  assert.equal((await ask(caro, 'createBotGame', unprintable)).ok, true);
+  const { players } = await waitFor(beto, (s) => s.players.length === 2);
+  assert.deepEqual(players.map((p) => p.name), ['Jugador', 'Jugador']);
 });

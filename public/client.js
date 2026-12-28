@@ -142,7 +142,19 @@ function escapeHtml(s) {
 // Juego: render
 // ---------------------------------------------------------------------------
 function myPlayer() { return state.players.find((p) => p.isYou); }
+function nameOf(playerId) { return state.players.find((p) => p.id === playerId).name; }
 function opponents() { return state.players.filter((p) => !p.isYou); }
+
+function playerLabel(p) {
+  const kiriki = p.id === state.kirikiId ? ' 📣' : '';
+  if (state.state === 'over') return p.name + kiriki + ' · ' + p.score + ' pts';
+  return p.name + ' (' + p.cardCount + ')' + kiriki + (p.connected ? '' : ' · desconectado');
+}
+
+function resultText() {
+  const names = new Intl.ListFormat('es').format(state.winnerIds.map(nameOf));
+  return state.winnerIds.length > 1 ? '🤝 Empate: ' + names : '🏆 ¡' + names + ' ganó!';
+}
 
 function buildCardEl(cv, opts) {
   opts = opts || {};
@@ -173,7 +185,7 @@ function renderGame() {
   // Turno / ganador
   const banner = $('turn-banner');
   if (state.state === 'over') {
-    banner.textContent = '🏆 ¡' + state.winnerName + ' ganó!';
+    banner.textContent = resultText();
   } else if (state.paused) {
     banner.textContent = '⏸ En pausa';
   } else if (myTurn) {
@@ -191,7 +203,7 @@ function renderGame() {
     box.className = 'opponent' + (op.isTurn ? ' active' : '') + (op.connected ? '' : ' absent');
     const name = document.createElement('div');
     name.className = 'op-name';
-    name.textContent = op.name + ' (' + op.cardCount + ')' + (op.connected ? '' : ' · desconectado');
+    name.textContent = playerLabel(op);
     box.appendChild(name);
     const cards = document.createElement('div');
     cards.className = 'op-cards';
@@ -220,10 +232,9 @@ function renderGame() {
   } else {
     centerEl.classList.add('empty');
   }
-  $('deck-count').textContent = state.deckCount;
 
   // Mis cartas (matriz 2x2)
-  $('my-name').textContent = me.name + ' (' + me.cardCount + ')';
+  $('my-name').textContent = playerLabel(me);
   const grid = $('my-cards');
   grid.innerHTML = '';
   const order = [0, 1, 2, 3];
@@ -266,7 +277,7 @@ function isMyCardTargetable(i) {
   }
   if (m === 'block') return isBlockableSlot(i);
   if (m === 'redkOut') return cv.rank === 'K' && cv.color === 'red' && !cv.hidden;
-  if (m === 'draw') return !cv.hidden;
+  if (m === 'swap') return true;
   return false;
 }
 
@@ -301,7 +312,7 @@ function onMyCardClick(i) {
       if (!cv.hidden && cv.rank === 'K' && cv.color === 'red') {
         sendAction({ type: 'redk', slot: i });
       } else {
-        toast('No es tu turno. Usa BLOQUEAR si tienes una carta del mismo valor o palo.');
+        toast(state.kirikiId ? 'No es tu turno.' : 'No es tu turno. Usa BLOQUEAR si tienes una carta del mismo valor o palo.');
       }
       return;
     }
@@ -314,14 +325,14 @@ function onMyCardClick(i) {
       sendAction({ type: 'redk', slot: i });
       return;
     }
-    if (cv.rank === 'J') { setMode('j'); return; }
+    if (state.legal.j.includes(i)) { setMode('j'); return; }
     if (state.legal.q.includes(i)) { setMode('q'); return; }
     if (state.legal.kb.includes(i)) { setMode('kb'); return; }
     if (state.legal.discard.includes(i)) {
       sendAction({ type: 'discard', slot: i });
       return;
     }
-    toast('Esa carta no se puede lanzar ahora.');
+    toast('Esa carta no se puede lanzar. Puedes cambiarla por la del centro.');
     return;
   }
 
@@ -359,10 +370,7 @@ function onMyCardClick(i) {
     if (cv.rank === 'K' && cv.color === 'red' && !cv.hidden) sendAction({ type: 'redk', slot: i });
     return;
   }
-  if (m === 'draw') {
-    if (!cv.hidden) sendAction({ type: 'draw', replaceSlot: i });
-    return;
-  }
+  if (m === 'swap') sendAction({ type: 'swap', slot: i });
 }
 
 function onOpponentClick(playerId, slot) {
@@ -385,16 +393,19 @@ function onOpponentClick(playerId, slot) {
 function hintText() {
   const m = selection.mode;
   if (!m) {
-    if (state.state === 'over') return 'La partida terminó.';
+    if (state.state === 'over') {
+      return state.finishedBy === 'points'
+        ? 'La partida terminó: gana la suma más baja.'
+        : 'La partida terminó porque nadie más siguió conectado.';
+    }
     if (state.paused) return 'Esperando a que alguien vuelva a conectarse. Si nadie vuelve en unos minutos, ganas tú.';
     const me = myPlayer();
+    const lastRound = state.kirikiId ? 'Última ronda: ' + nameOf(state.kirikiId) + ' dijo kiriki. ' : '';
     if (me && me.isTurn) {
-      const { draw, pass, reveal } = state.legal;
-      const canReveal = reveal.length > 0;
-      if (!pass) return 'Tu turno: lanza una carta del mismo valor o palo, o juega una especial.' + (canReveal ? ' También puedes revelar.' : '');
-      const options = [draw && 'roba', 'pasa', canReveal && 'revela una carta'].filter(Boolean);
-      return 'No tienes carta para jugar: ' + new Intl.ListFormat('es', { type: 'disjunction' }).format(options) + '.';
+      return lastRound + 'Tu turno: lanza una carta del mismo valor o palo, juega una especial o toma la del centro.'
+        + (state.legal.reveal.length ? ' También puedes revelar.' : '');
     }
+    if (lastRound) return lastRound + 'Ya no se puede bloquear.';
     return 'Puedes bloquear si tienes una carta del mismo valor o palo que el centro.';
   }
   switch (m) {
@@ -407,7 +418,7 @@ function hintText() {
       return selection.kbSlot === null ? 'Elige tu K negra.' : selection.mySlot === null ? 'Elige una carta tuya para intercambiar.' : 'Elige la carta del contrincante (la verás antes de cambiar).';
     case 'block': return 'Elige tu carta del mismo valor o palo para BLOQUEAR y robar el turno.';
     case 'redkOut': return 'Elige tu K roja para lanzarla.';
-    case 'draw': return 'Elige una carta visible para reemplazarla por la robada.';
+    case 'swap': return 'Elige cuál de tus cartas dejas en el centro a cambio de la que tomas.';
   }
   return '';
 }
@@ -441,8 +452,8 @@ function renderActions(myTurn, legal, me) {
     if (legal.j.length) addBtn('J · Ver carta rival', () => setMode('j'));
     if (legal.q.length) addBtn('Q · Cambiar sin mirar', () => setMode('q'));
     if (legal.kb.length) addBtn('K· Cambiar viendo', () => setMode('kb'));
-    if (legal.draw) addBtn('🂠 Robar', () => doDraw());
-    if (legal.pass) addBtn('Pasar', () => sendAction({ type: 'pass' }), 'ghost');
+    if (legal.swap.length) addBtn('🔄 Tomar la del centro', () => setMode('swap'));
+    if (legal.kiriki) addBtn('📣 ¡Kiriki!', sayKiriki, 'danger');
   } else {
     if (legal.block.length) addBtn('⚡ BLOQUEAR (robar turno)', () => setMode('block'), 'danger');
     if (legal.redKOut.length) addBtn('K roja · Lanzar', () => setMode('redkOut'));
@@ -454,12 +465,8 @@ function setMode(mode) {
   renderGame();
 }
 
-function doDraw() {
-  const me = myPlayer();
-  if (!me) return;
-  const hasEmpty = me.slots.some((s) => s === null);
-  if (hasEmpty) sendAction({ type: 'draw' });
-  else setMode('draw');
+function sayKiriki() {
+  if (confirm('¿Decir kiriki? Los demás juegan un turno más y gana la suma más baja.')) sendAction({ type: 'kiriki' });
 }
 
 function sendAction(act) {

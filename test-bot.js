@@ -16,13 +16,13 @@ function chooseHumanAction({ legal, players }) {
   const cardToSwap = (played) => me.slots.findIndex((s, i) => s && i !== played);
 
   if (legal.discard.length) return { type: 'discard', slot: legal.discard[0] };
-  if (legal.redK.length) return { type: 'redk', slot: legal.redK[0] };
+  if (legal.redKOut.length) return { type: 'redk', slot: legal.redKOut[0] };
   if (legal.kb.length) return { type: 'kb', kbSlot: legal.kb[0], mySlot: cardToSwap(legal.kb[0]), ...target };
   if (legal.q.length) return { type: 'q', qSlot: legal.q[0], mySlot: cardToSwap(legal.q[0]), ...target };
   if (legal.j.length) return { type: 'j', jSlot: legal.j[0], ...target };
   if (legal.reveal.length) return { type: 'reveal', slot: legal.reveal[0] };
-  if (legal.draw) return { type: 'draw', replaceSlot: 0 };
-  return { type: 'pass' };
+  if (legal.kiriki) return { type: 'kiriki' };
+  return { type: 'swap', slot: legal.swap[0] };
 }
 
 function playUntilOver(socket) {
@@ -69,6 +69,9 @@ test('una partida completa contra el bot, en una sola sala por jugador', async (
   assert.equal(repeated.ok, false);
 
   const final = await gameOver;
-  assert.ok(final.players.some((p) => p.id === final.winnerId && p.cardCount === 0));
+  const lowest = Math.min(...final.players.map((p) => p.score));
+  const best = final.players.filter((p) => p.score === lowest).map((p) => p.id);
+  assert.equal(final.finishedBy, 'points');
+  assert.deepEqual(final.winnerIds, best);
   assert.deepEqual(botErrors.mock.calls.map((call) => call.arguments[0]), []);
 });

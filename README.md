@@ -48,7 +48,14 @@ La opción más sencilla es **Render** (gratis):
 ## Reglas
 
 ### Objetivo
-Ser el primero en quedarse **sin cartas** (estilo UNO).
+Que tus cartas sumen **menos puntos** que las de los demás.
+
+| Carta | Puntos |
+|-------|--------|
+| A | 1 |
+| 2 al 10 | Su número |
+| J / Q / K negra | 11 / 12 / 13 |
+| **K roja** | **0** |
 
 ### Reparto
 - Baraja de **52 cartas** de póker.
@@ -63,7 +70,8 @@ En tu turno puedes:
 2. **Lanzar** al centro una carta numérica (A–10) que tenga el **mismo valor o palo**
    que la carta central.
 3. Jugar una **carta especial** (J, Q o K), que pasa a ser la carta central.
-4. **Robar** del mazo o **pasar**, solo si no tienes ninguna carta visible para jugar.
+4. **Tomar la carta central** y dejar en su lugar una de las tuyas, visible u oculta.
+5. Decir **kiriki**.
 
 ### Cartas especiales
 | Carta | Efecto |
@@ -78,6 +86,13 @@ Si en el centro hay una carta y tú tienes una numérica del **mismo valor o pal
 - **Fuera de tu turno** → la lanzas de inmediato = **bloqueo**, y **robas el turno**
   al jugador actual.
 - **En tu turno** → no pierdes el turno y puedes realizar **otra jugada**.
+
+### Kiriki y final
+- Quien dice **kiriki** gasta su turno y cada uno de los demás juega **un turno más**.
+- En esa última ronda no se puede bloquear.
+- Después se muestran todas las cartas y gana la **suma más baja**. Si hay empate, se comparte
+  la victoria.
+- Quedarte sin cartas cuenta como 0 puntos y como decir kiriki.
 
 ---
 
@@ -107,8 +122,9 @@ cambiar algo, dímelo:
 - **Coincidencia**: solo las cartas numéricas (A–10) se lanzan por coincidencia, de valor o de palo.
 - **Revelar**: al repartir ves 2 cartas al azar; puedes revelar el resto con la acción
   "Revelar" (cuesta un turno).
-- **Robar**: la carta robada queda boca arriba en una casilla vacía; si no tienes
-  ninguna, reemplaza una de tus cartas visibles.
+- **Tomar la del centro**: la carta que tomas queda boca arriba para ti y oculta para los
+  demás. La que dejas no activa ningún poder, aunque sea una J, Q o K.
+- **Mazo**: solo se usa para repartir.
 - **Desconexión**: si a un jugador se le cae la conexión, tiene 2 minutos para volver a su
   sitio, con sus mismas cartas; basta con recargar la misma pestaña. Mientras tanto se salta
   su turno o, si queda un solo jugador conectado, la partida se pausa. Si nadie vuelve a
